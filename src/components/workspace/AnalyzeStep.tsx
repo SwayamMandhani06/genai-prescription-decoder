@@ -3,6 +3,7 @@ import { UploadedPrescriptionFile } from '../../types/navigation.types';
 import { PrescriptionAnalysisResult, ResultsDemoState } from '../../types/prescription.types';
 import { prescriptionService } from '../../services/prescriptionService';
 import { ApiTimeoutError } from '../../services/api/apiErrors';
+import { apiConfig } from '../../services/api/apiConfig';
 import { SAMPLE_PRESCRIPTION_CANVASES } from '../../data/sampleHandwrittenSvg';
 import {
   CheckCircle2,
@@ -46,8 +47,12 @@ export const AnalyzeStep: React.FC<AnalyzeStepProps> = ({
     title: string;
     message: string;
     code?: string;
+    isRejected?: boolean;
     isTimeout?: boolean;
     isOverloaded?: boolean;
+    isLocationRestricted?: boolean;
+    isAuthError?: boolean;
+    isProviderError?: boolean;
   } | null>(null);
   const [retryTrigger, setRetryTrigger] = useState<number>(0);
   const abortControllerRef = useRef<AbortController | null>(null);
@@ -116,36 +121,60 @@ export const AnalyzeStep: React.FC<AnalyzeStepProps> = ({
         if (controller.signal.aborted) return;
         clearInterval(timer);
 
+        const errMsgLower = typeof err?.message === 'string' ? err.message.toLowerCase() : '';
+        const errCode = (err?.errorResponse?.error?.code as string) || err?.code || '';
+
         const isTimeout =
           err instanceof ApiTimeoutError ||
           err?.statusCode === 504 ||
-          (typeof err?.message === 'string' &&
-            (err.message.toLowerCase().includes('timed out') ||
-              err.message.toLowerCase().includes('timeout') ||
-              err.message.includes('504')));
+          errMsgLower.includes('timed out') ||
+          errMsgLower.includes('timeout') ||
+          errMsgLower.includes('504');
+
+        const isLocationRestricted =
+          errMsgLower.includes('location is not supported') ||
+          errMsgLower.includes('region is not supported') ||
+          errMsgLower.includes('failed_precondition');
+
+        const isAuthError =
+          errMsgLower.includes('authentication failed') ||
+          errMsgLower.includes('api key is invalid') ||
+          errMsgLower.includes('missing or is an invalid placeholder') ||
+          errMsgLower.includes('gemini_api_key');
 
         const isOverloaded =
-          err?.statusCode === 503 ||
-          (typeof err?.message === 'string' &&
-            (err.message.includes('503') ||
-              err.message.toLowerCase().includes('high demand') ||
-              err.message.toLowerCase().includes('temporarily unavailable')));
+          !isLocationRestricted &&
+          !isAuthError &&
+          (err?.statusCode === 503 ||
+            errMsgLower.includes('503') ||
+            errMsgLower.includes('high demand') ||
+            errMsgLower.includes('temporarily unavailable') ||
+            errMsgLower.includes('rate limit') ||
+            errMsgLower.includes('quota exceeded'));
+
+        const isProviderError =
+          !isLocationRestricted &&
+          !isAuthError &&
+          !isOverloaded &&
+          (err?.statusCode === 502 ||
+            errMsgLower.includes('provider error') ||
+            errMsgLower.includes('parsing failed') ||
+            errMsgLower.includes('multimodal vision model'));
 
         const isDocumentRejected =
           err?.statusCode === 422 ||
-          err?.code === 'DOCUMENT_NOT_PRESCRIPTION' ||
-          err?.code === 'IMAGE_QUALITY_INSUFFICIENT' ||
-          (typeof err?.message === 'string' &&
-            (err.message.toLowerCase().includes('not appear to be a medical prescription') ||
-              err.message.toLowerCase().includes('not a medical prescription') ||
-              err.message.toLowerCase().includes('landscape') ||
-              err.message.toLowerCase().includes('receipt') ||
-              err.message.toLowerCase().includes('blank') ||
-              err.message.toLowerCase().includes('packaging') ||
-              err.message.toLowerCase().includes('portrait') ||
-              err.message.toLowerCase().includes('selfie') ||
-              err.message.toLowerCase().includes('food') ||
-              err.message.toLowerCase().includes('animal')));
+          errCode === 'DOCUMENT_NOT_PRESCRIPTION' ||
+          errCode === 'IMAGE_QUALITY_INSUFFICIENT' ||
+          errMsgLower.includes('not appear to be a medical prescription') ||
+          errMsgLower.includes('not a medical prescription') ||
+          errMsgLower.includes('landscape') ||
+          errMsgLower.includes('receipt') ||
+          errMsgLower.includes('blank') ||
+          errMsgLower.includes('packaging') ||
+          errMsgLower.includes('portrait') ||
+          errMsgLower.includes('selfie') ||
+          errMsgLower.includes('food') ||
+          errMsgLower.includes('animal');
 
         if (isDocumentRejected) {
           setErrorState({
@@ -155,7 +184,25 @@ export const AnalyzeStep: React.FC<AnalyzeStepProps> = ({
               'The uploaded image was inspected by the clinical vision pipeline and rejected because it does not appear to be an authentic doctor prescription. To protect medical safety, no medications were extracted.',
             code: 'DOCUMENT_REJECTED_422',
             isRejected: true,
-          } as any);
+          });
+        } else if (isLocationRestricted) {
+          setErrorState({
+            title: 'Cloud AI Region Restriction (Gemini API)',
+            message:
+              err?.message ||
+              'The backend server region is not supported by the Gemini free tier ("User location is not supported for the API use").',
+            code: 'REGION_UNSUPPORTED_400',
+            isLocationRestricted: true,
+          });
+        } else if (isAuthError) {
+          setErrorState({
+            title: 'Gemini API Key Configuration Error',
+            message:
+              err?.message ||
+              'Multimodal AI authentication failed. Verify the configured GEMINI_API_KEY in the backend environment.',
+            code: 'AUTH_CONFIG_ERROR',
+            isAuthError: true,
+          });
         } else if (isTimeout) {
           setErrorState({
             title: 'Prescription Analysis Timed Out (Gateway 504)',
@@ -172,13 +219,22 @@ export const AnalyzeStep: React.FC<AnalyzeStepProps> = ({
             code: 'MODEL_UNAVAILABLE_503',
             isOverloaded: true,
           });
+        } else if (isProviderError) {
+          setErrorState({
+            title: 'Multimodal AI Gateway Error',
+            message:
+              err?.message ||
+              'The upstream vision model returned an unexpected response while decoding the prescription.',
+            code: errCode || 'UPSTREAM_PROVIDER_ERROR',
+            isProviderError: true,
+          });
         } else {
           setErrorState({
             title: 'Prescription Interpretation Gateway Notice',
             message:
               err?.message ||
               'The clinical interpretation gateway could not complete the request. Please inspect image clarity or verify network connectivity.',
-            code: err?.code || 'PIPELINE_ERROR',
+            code: errCode || 'PIPELINE_ERROR',
           });
         }
       });
@@ -356,7 +412,7 @@ export const AnalyzeStep: React.FC<AnalyzeStepProps> = ({
 
               {!errorState && !isDone && (
                 <span className="text-[11px] font-mono text-theme-muted shrink-0 ml-2">
-                  {elapsedSeconds}s / 60s
+                  {elapsedSeconds}s / {Math.round(apiConfig.requestTimeoutMs / 1000)}s
                 </span>
               )}
             </div>
@@ -379,11 +435,26 @@ export const AnalyzeStep: React.FC<AnalyzeStepProps> = ({
 
               <div className="p-3 rounded-lg bg-surface/70 border border-theme text-xs text-theme-secondary space-y-1">
                 <strong className="text-theme-primary block">Recommended next steps:</strong>
-                {(errorState as any).isRejected ? (
+                {errorState.isRejected ? (
                   <>
                     <p>1. Ensure you are uploading an authentic doctor prescription pad, clinic Rx slip, or hospital discharge order.</p>
                     <p>2. Do not upload commercial receipts, personal photos, landscape scenes, or medication packaging without a prescription.</p>
                     <p>3. Click &ldquo;Back to Review&rdquo; or re-upload a clear photograph of an authentic medical prescription.</p>
+                  </>
+                ) : errorState.isLocationRestricted ? (
+                  <>
+                    <p>1. Deploy the backend service in a Gemini-supported region (e.g., Render US-West Oregon or US-East Ohio via <code className="font-mono">render.yaml</code>).</p>
+                    <p>2. Alternatively, attach Cloud Billing to your Google AI Studio project to lift regional free-tier restrictions.</p>
+                  </>
+                ) : errorState.isAuthError ? (
+                  <>
+                    <p>1. Check that <code className="font-mono">GEMINI_API_KEY</code> is set accurately in your backend deployment secrets.</p>
+                    <p>2. Click &ldquo;Retry Analysis&rdquo; once credentials are updated.</p>
+                  </>
+                ) : errorState.isProviderError ? (
+                  <>
+                    <p>1. Click &ldquo;Retry Analysis&rdquo; below to resend the request to the multimodal vision model.</p>
+                    <p>2. If the error persists, verify backend API logs and model configuration (<code className="font-mono">MULTIMODAL_MODEL_ID</code>).</p>
                   </>
                 ) : errorState.isTimeout ? (
                   <>
