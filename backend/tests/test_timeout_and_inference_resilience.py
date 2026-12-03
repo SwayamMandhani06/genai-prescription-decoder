@@ -344,3 +344,115 @@ class TestTimeoutAndInferenceResilience:
             assert spy_to_thread.called
             thread_call_target = spy_to_thread.call_args_list[0][0][0]
             assert thread_call_target == pipeline.preprocessing_service.process_and_store
+
+    def test_upstream_gemini_400_location_unsupported_returns_clear_503(self):
+        """When Gemini returns 400 FAILED_PRECONDITION (location unsupported), adapter surfaces explicit 503 guidance."""
+        test_settings = get_settings().model_copy(update={
+            "USE_MOCK_PIPELINE": False,
+            "GEMINI_API_KEY": "AIzaSyFakeKeyForTimeoutTest1234567890",
+        })
+        app.dependency_overrides[get_settings] = lambda: test_settings
+
+        mock_resp = MagicMock()
+        mock_resp.status_code = 400
+        mock_resp.text = json.dumps({
+            "error": {
+                "code": 400,
+                "message": "User location is not supported for the API use.",
+                "status": "FAILED_PRECONDITION",
+            }
+        })
+        mock_resp.json.return_value = json.loads(mock_resp.text)
+
+        try:
+            with patch.dict("os.environ", {"GEMINI_API_KEY": "AIzaSyFakeKeyForTimeoutTest1234567890"}), \
+                 patch("httpx.AsyncClient.post", return_value=mock_resp):
+                client = TestClient(app)
+                img_bytes = create_test_image_bytes()
+                response = client.post(
+                    "/api/v1/prescriptions/analyze",
+                    files={"file": ("sample.png", img_bytes, "image/png")},
+                )
+
+                assert response.status_code == 503
+                body = response.json()
+                assert body["error"]["code"] == ErrorCode.MODEL_UNAVAILABLE
+                assert "location is not supported" in body["error"]["message"].lower()
+                assert body["error"]["retryable"] is False
+                assert "medicines" not in body
+        finally:
+            app.dependency_overrides.pop(get_settings, None)
+
+    def test_upstream_gemini_400_invalid_key_returns_503(self):
+        """When Gemini returns 400 API key not valid, adapter returns 503 without falling back to mock."""
+        test_settings = get_settings().model_copy(update={
+            "USE_MOCK_PIPELINE": False,
+            "GEMINI_API_KEY": "AIzaSyFakeKeyForTimeoutTest1234567890",
+        })
+        app.dependency_overrides[get_settings] = lambda: test_settings
+
+        mock_resp = MagicMock()
+        mock_resp.status_code = 400
+        mock_resp.text = json.dumps({
+            "error": {
+                "code": 400,
+                "message": "API key not valid. Please pass a valid API key.",
+                "status": "INVALID_ARGUMENT",
+            }
+        })
+        mock_resp.json.return_value = json.loads(mock_resp.text)
+
+        try:
+            with patch.dict("os.environ", {"GEMINI_API_KEY": "AIzaSyFakeKeyForTimeoutTest1234567890"}), \
+                 patch("httpx.AsyncClient.post", return_value=mock_resp):
+                client = TestClient(app)
+                img_bytes = create_test_image_bytes()
+                response = client.post(
+                    "/api/v1/prescriptions/analyze",
+                    files={"file": ("sample.png", img_bytes, "image/png")},
+                )
+
+                assert response.status_code == 503
+                body = response.json()
+                assert body["error"]["code"] == ErrorCode.MODEL_UNAVAILABLE
+                assert "authentication failed" in body["error"]["message"].lower()
+                assert body["error"]["retryable"] is False
+        finally:
+            app.dependency_overrides.pop(get_settings, None)
+
+    @pytest.mark.asyncio
+    async def test_live_gemini_json_parse_error_recovers_on_single_retry(self):
+        """When live Gemini emits truncated/corrupt JSON on attempt 1, service retries once and succeeds."""
+        from backend.app.multimodal.service import MultimodalExtractionService
+        from backend.app.multimodal.config import MultimodalConfig
+
+        bad_resp = MagicMock()
+        bad_resp.status_code = 200
+        bad_resp.json.return_value = {
+            "candidates": [{"content": {"parts": [{"text": '{"medicines": [{"medicine_name": "Amox'}]}}]
+        }
+        good_resp = MagicMock()
+        good_resp.status_code = 200
+        good_resp.json.return_value = {
+            "candidates": [{"content": {"parts": [{"text": VALID_GEMINI_EXTRACTION_JSON}]}}]
+        }
+
+        cfg = MultimodalConfig(provider="gemini")
+        adapter = GeminiMultimodalAdapter(config=cfg)
+        service = MultimodalExtractionService(adapter=adapter, config=cfg)
+        img_bytes = create_test_image_bytes()
+
+        with patch.dict("os.environ", {"GEMINI_API_KEY": "AIzaSyFakeKeyForTimeoutTest1234567890"}), \
+             patch("httpx.AsyncClient.post", side_effect=[bad_resp, good_resp]) as spy_post:
+            res = await service.extract_prescription(
+                image_bytes=img_bytes,
+                prescription_id="RX-RETRY-JSON",
+                original_image_url="/uploads/sample.png",
+            )
+            assert spy_post.call_count == 2
+            assert len(res.medicines) == 1
+            assert res.medicines[0].medicine_name.value == "Amoxicillin"
+            # Also confirm Gemini 3.5 Flash-Lite sends MINIMAL thinkingConfig and >= 8192 output token headroom
+            sent_payload = spy_post.call_args_list[0].kwargs["json"]
+            assert sent_payload["generationConfig"]["maxOutputTokens"] == 8192
+            assert sent_payload["generationConfig"]["thinkingConfig"]["thinkingLevel"] == "MINIMAL"

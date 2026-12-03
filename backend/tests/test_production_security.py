@@ -216,10 +216,14 @@ def test_phi_safe_log_redaction():
     # Production filter
     prod_filter = PHISafeLoggingFilter(is_production=True)
 
-    # 1. API key redaction
+    # 1. API key redaction (legacy AIza and modern AQ. Gemini keys)
     msg_key = "Connecting with key AIzaSyD12345678901234567890123456789012 to vision model"
     assert "AIzaSy" not in prod_filter.redact_message(msg_key)
     assert "[REDACTED_API_KEY]" in prod_filter.redact_message(msg_key)
+
+    msg_aq_key = "Connecting with key AQ.FakeTestKeyForUnitTestsOnly0123456789abcdef to model"
+    assert "AQ.FakeTestKey" not in prod_filter.redact_message(msg_aq_key)
+    assert "[REDACTED_API_KEY]" in prod_filter.redact_message(msg_aq_key)
 
     # 2. Base64 image payload redaction
     msg_b64 = "Processing image: data:image/png;base64," + "A" * 100
