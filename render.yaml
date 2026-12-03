@@ -1,0 +1,28 @@
+services:
+  - type: web
+    name: dawaai-backend
+    runtime: docker
+    region: oregon
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: ENV
+        value: production
+      - key: INFERENCE_MODE
+        value: live
+      - key: USE_MOCK_PIPELINE
+        value: "false"
+      - key: RETENTION_TTL_SECONDS
+        value: "0"
+      - key: MULTIMODAL_MODEL_ID
+        value: gemini-3.5-flash-lite
+      - key: GEMINI_MODEL
+        value: gemini-3.5-flash-lite
+      - key: MULTIMODAL_MAX_TOKENS
+        value: "8192"
+      - key: MULTIMODAL_TIMEOUT_SECONDS
+        value: "50.0"
+      - key: CORS_ORIGINS
+        value: https://dawaai-prescription-decoder.vercel.app
+      - key: GEMINI_API_KEY
+        sync: false

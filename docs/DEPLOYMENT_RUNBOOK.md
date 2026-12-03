@@ -141,8 +141,9 @@ curl http://localhost:8000/health
 
 ### Option 2: PaaS Cloud Deployment (e.g. Render.com / Railway.app)
 
-1. **Create Web Service:**
+1. **Create Web Service (or use `render.yaml` Blueprint):**
    - Connect your GitHub repository: `SwayamMandhani06/genai-prescription-decoder`
+   - **Region:** Select **Oregon (US West)** or **Ohio (US East)**. *(Important: Gemini Developer API free-tier keys reject EU/Frankfurt and certain Singapore cloud NAT IPs with `400 User location is not supported for the API use.` unless Cloud Billing is enabled on the Google AI Studio project.)*
    - **Environment:** Docker (Render detects `Dockerfile` automatically) or Python 3.11.
    - **Root Directory:** `./`
    - **Build Command:** `pip install -r backend/requirements.txt`
