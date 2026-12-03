@@ -34,7 +34,7 @@ export const FinalCtaSection: React.FC<FinalCtaSectionProps> = ({ onOpenUpload }
 
         {/* Calm Safety Reminder Nearby */}
         <p className="text-xs sm:text-sm text-theme-muted max-w-md mx-auto pt-4 leading-[1.6]">
-          Assistive research prototype. Does not provide medical diagnosis or replace a licensed physician or pharmacist. Always verify uncertain prescriptions against the signed original.
+          Assistive clinical interpretation tool. Does not provide medical diagnosis or replace a licensed physician or pharmacist. Always verify uncertain prescriptions against the signed original.
         </p>
       </div>
     </section>

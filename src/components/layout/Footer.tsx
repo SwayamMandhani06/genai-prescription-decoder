@@ -28,7 +28,7 @@ export const Footer: React.FC<FooterProps> = ({ onNavigateToResearch, onOpenUplo
             <p className="text-xs text-theme-secondary leading-relaxed">
               <strong>Your Prescription, Made Clear.</strong>
               <br />
-              Explainable Multimodal AI for Handwritten Prescription Understanding. An assistive research prototype designed for clinical clarity, evidence grounding, and patient safety.
+              Explainable Multimodal AI for Handwritten Prescription Understanding. Designed for clinical clarity, evidence grounding, and patient safety.
             </p>
             <div className="text-[11px] text-theme-muted font-mono">
               CDSCO &bull; RxNorm &bull; EN / HI / MR

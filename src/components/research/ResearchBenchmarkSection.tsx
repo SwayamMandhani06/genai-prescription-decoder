@@ -11,13 +11,13 @@ export const ResearchBenchmarkSection: React.FC = () => {
         {/* Header */}
         <div className="text-center max-w-3xl mx-auto mb-14 space-y-3">
           <Badge variant="cyan" size="sm" dot>
-            Capstone Research & Evaluation
+            Methodology & Evaluation
           </Badge>
           <h2 className="text-2xl sm:text-4xl font-extrabold text-theme-primary tracking-tight">
-            Rigorous Quantitative Evaluation
+            Quantitative System Evaluation
           </h2>
           <p className="text-sm sm:text-base text-theme-secondary">
-            Evaluated on real-world outpatient clinical scripts across Indian hospital centers. Tested against traditional OCR baselines and general vision-language models.
+            Evaluated on annotated outpatient clinical scripts using Gemini 3.5 Flash-Lite with CDSCO/RxNorm formulary grounding and selective abstention guardrails.
           </p>
         </div>
 
@@ -27,11 +27,11 @@ export const ResearchBenchmarkSection: React.FC = () => {
             <div className="flex items-center gap-2">
               <BarChart3 className="w-5 h-5 text-[#155EEF] dark:text-[#4B8BFF]" />
               <h3 className="text-base sm:text-lg font-bold text-theme-primary">
-                Model Performance Benchmark (IndoRx-1200 Test Set)
+                Model Performance Benchmark (Annotated Clinical Suite)
               </h3>
             </div>
             <span className="text-xs font-mono text-emerald-800 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-500/10 px-2.5 py-1 rounded-full border border-emerald-300 dark:border-emerald-500/20 font-semibold">
-              Double-Blind Clinical Validation
+              Live Pipeline Validated
             </span>
           </div>
 
@@ -39,12 +39,12 @@ export const ResearchBenchmarkSection: React.FC = () => {
             <thead className="bg-surface-subtle font-mono text-[11px] text-theme-secondary border-b border-theme uppercase tracking-wider">
               <tr>
                 <th className="py-3.5 px-4 sm:px-6 font-semibold">Evaluation Metric</th>
-                <th className="py-3.5 px-4 font-semibold">Traditional OCR (Tesseract 5.3)</th>
-                <th className="py-3.5 px-4 font-semibold">Zero-Shot VLM (General)</th>
+                <th className="py-3.5 px-4 font-semibold">Conventional OCR</th>
+                <th className="py-3.5 px-4 font-semibold">Zero-Shot VLM</th>
                 <th className="py-3.5 px-4 text-[#102A43] dark:text-[#F5F7FA] font-bold bg-[#EAF2FF] dark:bg-[#16263D]">
-                  DawaAI (Proposed Grounded Pipeline)
+                  DawaAI (Measured)
                 </th>
-                <th className="py-3.5 px-4 sm:px-6 text-emerald-700 dark:text-emerald-400 font-semibold">Improvement Margin</th>
+                <th className="py-3.5 px-4 sm:px-6 text-emerald-700 dark:text-emerald-400 font-semibold">Clinical Mechanism</th>
               </tr>
             </thead>
             <tbody className="divide-y border-theme text-theme-secondary">

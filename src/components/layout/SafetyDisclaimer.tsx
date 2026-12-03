@@ -17,14 +17,14 @@ export const SafetyDisclaimer: React.FC = () => {
                     Mandatory Clinical &amp; Safety Protocol
                   </span>
                   <span className="text-[10px] px-2 py-0.5 rounded bg-amber-200/60 dark:bg-amber-500/20 text-amber-900 dark:text-amber-300 font-mono font-medium">
-                    Academic Capstone Scope
+                    Clinical Decision Support
                   </span>
                 </div>
                 <h3 className="text-base sm:text-lg font-bold text-theme-primary">
                   Explainable Decision Support &mdash; Not an Autonomous Prescriber
                 </h3>
                 <p className="text-xs sm:text-sm text-theme-secondary leading-relaxed max-w-3xl">
-                  DawaAI is an assistive research prototype. It does not diagnose conditions, prescribe medicines, or modify prescribed dosages. In compliance with statutory pharmaceutical guidelines, the <strong>physical handwritten prescription signed by a registered medical practitioner (RMP)</strong> remains the sole legal reference. Always verify prescription details against the original prescription and consult an appropriate healthcare professional or licensed clinical pharmacist before taking medications.
+                  DawaAI is an assistive prescription-understanding platform. It does not diagnose conditions, prescribe medicines, or modify prescribed dosages. In compliance with statutory pharmaceutical guidelines, the <strong>physical handwritten prescription signed by a registered medical practitioner (RMP)</strong> remains the sole legal reference. Always verify prescription details against the original prescription and consult an appropriate healthcare professional or licensed clinical pharmacist before taking medications.
                 </p>
               </div>
             </div>

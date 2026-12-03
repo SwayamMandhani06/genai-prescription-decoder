@@ -69,7 +69,7 @@ export const HomePage: React.FC<HomePageProps> = ({
         {/* Section 5: Short FAQ Section with Accessible Accordions */}
         <FaqSection />
 
-        {/* Compact Research Prototype Statement */}
+        {/* Clinical Architecture & Grounding Overview */}
         <ResearchOverviewSection onOpenResearchPage={onOpenResearch} />
 
         {/* Final Calm Call to Action */}
