@@ -166,6 +166,7 @@ Return a valid JSON object strictly conforming to this structure:
 }
 
 Bounding box coordinates, if provided, must be percentage values [0.0 - 100.0] representing (x, y, width, height) relative to image dimensions. If bounding boxes cannot be determined with certainty, provide null.
+Keep "explanation" and "visual_observations" concise (under 15 words each) and never include unescaped double quotes inside JSON string values.
 """
 
 USER_INSTRUCTION_V1 = """First inspect the attached image to verify whether it contains a genuine medical prescription. If the image is unrelated (such as a landscape, portrait/selfie, food or animal photo, store/supermarket receipt, payment invoice, product packaging without a doctor's prescription, textbook page, or blank canvas), reject it by setting is_prescription=false, populating document_type and rejection_reason, and returning an empty medicines list.

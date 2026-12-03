@@ -29,6 +29,7 @@ def sanitize_secret_text(text: str) -> str:
     if not text:
         return ""
     sanitized = re.sub(r"AIza[0-9A-Za-z-_]{30,}", "[REDACTED_API_KEY]", text)
+    sanitized = re.sub(r"AQ\.[0-9A-Za-z._-]{20,}", "[REDACTED_API_KEY]", sanitized)
     sanitized = re.sub(r"(key|token|secret|password)=([^& \t\n\r]+)", r"\1=[REDACTED]", sanitized, flags=re.IGNORECASE)
     sanitized = re.sub(r"(x-goog-api-key['\":\s]+)([^'\"\s,\}]+)", r"\1[REDACTED]", sanitized, flags=re.IGNORECASE)
     return sanitized
@@ -113,6 +114,57 @@ class GeminiMultimodalAdapter(IMultimodalModelAdapter):
                 return str(mid).strip()
         return active_config.model_id
 
+    def _resolve_max_tokens(self, active_config: MultimodalConfig, model_id: str) -> int:
+        configured = active_config.max_tokens
+        settings = self.get_active_settings()
+        if settings is not None:
+            s_tokens = getattr(settings, "MULTIMODAL_MAX_TOKENS", None)
+            if isinstance(s_tokens, int) and s_tokens > configured:
+                configured = s_tokens
+        if "gemini-3" in model_id.lower() and configured <= 4096:
+            return 8192
+        return configured
+
+    def _resolve_timeout_seconds(self, active_config: MultimodalConfig) -> float:
+        configured = active_config.timeout_seconds
+        settings = self.get_active_settings()
+        if settings is not None:
+            s_timeout = getattr(settings, "MULTIMODAL_TIMEOUT_SECONDS", None)
+            if isinstance(s_timeout, (int, float)) and s_timeout > configured:
+                configured = float(s_timeout)
+        return configured
+
+    def _build_endpoint_and_headers(self, model_id: str, api_key: str) -> tuple[str, Dict[str, str], bool]:
+        settings = self.get_active_settings()
+        use_vertex = False
+        vertex_location = "global"
+        base_url = "https://generativelanguage.googleapis.com"
+
+        if settings is not None:
+            use_vertex = bool(getattr(settings, "GEMINI_USE_VERTEX_AI", False))
+            vertex_location = str(getattr(settings, "VERTEX_AI_LOCATION", "global") or "global").strip()
+            custom_base = getattr(settings, "GEMINI_API_BASE_URL", None)
+            if custom_base:
+                base_url = str(custom_base).strip()
+        else:
+            use_vertex = os.environ.get("GEMINI_USE_VERTEX_AI", "").lower().strip() in ("1", "true", "yes")
+            vertex_location = os.environ.get("VERTEX_AI_LOCATION", "global").strip() or "global"
+            base_url = (os.environ.get("GEMINI_API_BASE_URL") or base_url).strip()
+
+        base_url = base_url.rstrip("/")
+        if use_vertex:
+            host = "aiplatform.googleapis.com" if vertex_location == "global" else f"{vertex_location}-aiplatform.googleapis.com"
+            url = f"https://{host}/v1/publishers/google/models/{model_id}:generateContent?key={api_key}"
+            headers = {"Content-Type": "application/json"}
+            return url, headers, True
+
+        url = f"{base_url}/v1beta/models/{model_id}:generateContent"
+        headers = {
+            "Content-Type": "application/json",
+            "x-goog-api-key": api_key,
+        }
+        return url, headers, False
+
     def is_available(self) -> bool:
         api_key = self._resolve_api_key(self.config)
         return bool(api_key and self.config.is_valid_key(api_key))
@@ -156,70 +208,124 @@ class GeminiMultimodalAdapter(IMultimodalModelAdapter):
             )
 
         b64_image = base64.b64encode(image_bytes).decode("utf-8")
-        url = (
-            f"https://generativelanguage.googleapis.com/v1beta/models/"
-            f"{model_id}:generateContent"
-        )
+        url, headers, is_vertex = self._build_endpoint_and_headers(model_id, api_key)
+        max_tokens = self._resolve_max_tokens(active_config, model_id)
+        timeout_sec = self._resolve_timeout_seconds(active_config)
+
+        generation_config: Dict[str, Any] = {
+            "temperature": active_config.temperature,
+            "maxOutputTokens": max_tokens,
+            "responseMimeType": "application/json",
+        }
+        if "gemini-3" in model_id.lower():
+            generation_config["thinkingConfig"] = {"thinkingLevel": "MINIMAL"}
+
+        content_entry: Dict[str, Any] = {
+            "parts": [
+                {"text": USER_INSTRUCTION_V1},
+                {
+                    "inlineData": {
+                        "mimeType": mime_type,
+                        "data": b64_image,
+                    }
+                },
+            ]
+        }
+        if is_vertex:
+            content_entry["role"] = "user"
 
         request_body = {
             "systemInstruction": {
                 "parts": [{"text": SYSTEM_INSTRUCTION_V1}]
             },
-            "contents": [
-                {
-                    "parts": [
-                        {"text": USER_INSTRUCTION_V1},
-                        {
-                            "inlineData": {
-                                "mimeType": mime_type,
-                                "data": b64_image,
-                            }
-                        },
-                    ]
-                }
-            ],
-            "generationConfig": {
-                "temperature": active_config.temperature,
-                "maxOutputTokens": active_config.max_tokens,
-                "responseMimeType": "application/json",
-            },
+            "contents": [content_entry],
+            "generationConfig": generation_config,
         }
 
         timeout = httpx.Timeout(
-            timeout=active_config.timeout_seconds,
+            timeout=timeout_sec,
             connect=15.0,
-            read=active_config.timeout_seconds,
-            write=max(30.0, active_config.timeout_seconds),
+            read=timeout_sec,
+            write=max(30.0, timeout_sec),
         )
 
-        max_attempts = 2
+        max_attempts = 3
         for attempt in range(1, max_attempts + 1):
             try:
                 async with httpx.AsyncClient(timeout=timeout) as client:
                     response = await client.post(
                         url,
                         json=request_body,
-                        headers={
-                            "Content-Type": "application/json",
-                            "x-goog-api-key": api_key,
-                        },
+                        headers=headers,
                     )
 
                     if response.status_code != 200:
-                        raw_err = response.text[:400]
+                        raw_err = response.text[:500]
                         sanitized_error = sanitize_secret_text(raw_err)
                         logger.error(f"Gemini API returned status {response.status_code}: {sanitized_error}")
 
+                        err_msg = ""
+                        err_status = ""
+                        try:
+                            err_json = response.json()
+                            if isinstance(err_json, dict) and isinstance(err_json.get("error"), dict):
+                                err_msg = str(err_json["error"].get("message") or "")
+                                err_status = str(err_json["error"].get("status") or "")
+                        except Exception:
+                            pass
+
                         if response.status_code in (429, 503) and attempt < max_attempts:
+                            delay_sec = 1.5 * attempt
                             logger.info(
-                                "Transient Gemini %s encountered on attempt %d/%d; retrying once after 2.0s...",
+                                "Transient Gemini %s encountered on attempt %d/%d; retrying in %.1fs...",
                                 response.status_code,
                                 attempt,
                                 max_attempts,
+                                delay_sec,
                             )
                             import asyncio
-                            await asyncio.sleep(2.0)
+                            await asyncio.sleep(delay_sec)
                             continue
+
+                        if response.status_code == 400:
+                            lower_err = f"{err_msg} {sanitized_error}".lower()
+                            if "location is not supported" in lower_err or err_status == "FAILED_PRECONDITION":
+                                raise UpstreamInferenceError(
+                                    code=ErrorCode.MODEL_UNAVAILABLE,
+                                    message=(
+                                        f"Cloud AI provider rejected the request because the backend server region "
+                                        f"is not supported by the Gemini free tier ({err_msg or 'User location is not supported for the API use.'}). "
+                                        f"Deploy the backend to a supported region (e.g., Render US-West Oregon or US-East Ohio) "
+                                        f"or enable Cloud Billing in Google AI Studio."
+                                    ),
+                                    stage="multimodal_inference_dispatch",
+                                    status_code=503,
+                                    retryable=False,
+                                    details={
+                                        "http_status": 400,
+                                        "provider_status": err_status or "FAILED_PRECONDITION",
+                                        "model_id": model_id,
+                                        "raw_error": sanitized_error,
+                                    },
+                                )
+                            if "api key not valid" in lower_err or "api_key_invalid" in lower_err:
+                                raise UpstreamInferenceError(
+                                    code=ErrorCode.MODEL_UNAVAILABLE,
+                                    message="Gemini authentication failed (API key is invalid). Verify GEMINI_API_KEY.",
+                                    stage="multimodal_inference_dispatch",
+                                    status_code=503,
+                                    retryable=False,
+                                    details={"http_status": 400, "provider_status": err_status, "raw_error": sanitized_error},
+                                )
+                            safe_detail = sanitize_secret_text(err_msg) if err_msg else sanitized_error
+                            raise UpstreamInferenceError(
+                                code=ErrorCode.PROCESSING_FAILED,
+                                message=f"Multimodal inference failed with provider error (400): {safe_detail[:200]}",
+                                stage="multimodal_inference_dispatch",
+                                status_code=502,
+                                retryable=False,
+                                details={"http_status": 400, "provider_status": err_status, "raw_error": sanitized_error},
+                            )
 
                         if response.status_code in (401, 403):
                             raise UpstreamInferenceError(
@@ -289,7 +395,11 @@ class GeminiMultimodalAdapter(IMultimodalModelAdapter):
                         )
 
                     parts = candidates[0].get("content", {}).get("parts", [])
-                    if not parts or "text" not in parts[0]:
+                    text_part = next(
+                        (p.get("text") for p in parts if isinstance(p, dict) and "text" in p and not p.get("thought")),
+                        next((p.get("text") for p in parts if isinstance(p, dict) and "text" in p), None),
+                    )
+                    if not text_part:
                         raise UpstreamInferenceError(
                             code=ErrorCode.PROCESSING_FAILED,
                             message="Multimodal vision model returned empty candidate content.",
@@ -298,16 +408,16 @@ class GeminiMultimodalAdapter(IMultimodalModelAdapter):
                             retryable=True,
                         )
 
-                    return parts[0]["text"]
+                    return text_part
 
             except httpx.TimeoutException as exc:
                 raise UpstreamInferenceError(
                     code=ErrorCode.MODEL_UNAVAILABLE,
-                    message=f"Multimodal vision model request timed out after {active_config.timeout_seconds}s.",
+                    message=f"Multimodal vision model request timed out after {timeout_sec}s.",
                     stage="multimodal_inference_dispatch",
                     status_code=504,
                     retryable=True,
-                    details={"timeout_seconds": active_config.timeout_seconds},
+                    details={"timeout_seconds": timeout_sec},
                 ) from exc
             except httpx.RequestError as exc:
                 if attempt < max_attempts:

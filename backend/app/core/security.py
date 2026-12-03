@@ -171,7 +171,7 @@ class PHISafeLoggingFilter(logging.Filter):
     """
 
     API_KEY_REGEX = re.compile(
-        r"(AIza[0-9A-Za-z-_]{35}|sk-[a-zA-Z0-9]{20,}|Bearer\s+[a-zA-Z0-9_\-\.]{20,})",
+        r"(AIza[0-9A-Za-z-_]{35}|AQ\.[0-9A-Za-z._-]{20,}|sk-[a-zA-Z0-9]{20,}|Bearer\s+[a-zA-Z0-9_\-\.]{20,})",
         re.IGNORECASE,
     )
     BASE64_IMAGE_REGEX = re.compile(

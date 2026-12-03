@@ -98,32 +98,46 @@ class MultimodalExtractionService:
                 retryable=False,
             )
 
-        # 2. Invoke multimodal model adapter
+        # 2. Invoke multimodal model adapter and parse structured output
         # Strict fail-closed live enforcement: NEVER silently switch a live Gemini adapter to Mock adapter
         active_adapter = self.adapter
+        max_parse_attempts = 2 if isinstance(active_adapter, GeminiMultimodalAdapter) else 1
+        raw_text = ""
+        parsed = None
 
-        raw_text = await active_adapter.extract(
-            image_bytes=image_bytes,
-            mime_type=mime_type,
-            config=self.config,
-            scenario=scenario,
-        )
+        for parse_attempt in range(1, max_parse_attempts + 1):
+            raw_text = await active_adapter.extract(
+                image_bytes=image_bytes,
+                mime_type=mime_type,
+                config=self.config,
+                scenario=scenario,
+            )
 
-        # 3. Parse model output into structured representations
-        try:
-            parsed = parse_multimodal_response(raw_text, source="original_image")
-        except Exception as exc:
-            # Map parse errors to pipeline processing errors
-            raise PipelineProcessingError(
-                code=ErrorCode.PROCESSING_FAILED,
-                message=f"Multimodal vision model output parsing failed: {str(exc)}",
-                stage="multimodal_response_parsing",
-                status_code=500,
-                retryable=True,
-                details={"raw_response_snippet": str(raw_text)[:300]},
-                prescription_id=prescription_id,
-                original_image_url=original_image_url,
-            ) from exc
+            # 3. Parse model output into structured representations
+            try:
+                parsed = parse_multimodal_response(raw_text, source="original_image")
+                break
+            except Exception as exc:
+                if parse_attempt < max_parse_attempts:
+                    import logging
+                    logging.getLogger(__name__).warning(
+                        "Live Gemini JSON parsing failed on attempt %d/%d (%s); retrying extraction once...",
+                        parse_attempt,
+                        max_parse_attempts,
+                        str(exc),
+                    )
+                    continue
+                # Map parse errors to pipeline processing errors
+                raise PipelineProcessingError(
+                    code=ErrorCode.PROCESSING_FAILED,
+                    message=f"Multimodal vision model output parsing failed: {str(exc)}",
+                    stage="multimodal_response_parsing",
+                    status_code=500,
+                    retryable=True,
+                    details={"raw_response_snippet": str(raw_text)[:300]},
+                    prescription_id=prescription_id,
+                    original_image_url=original_image_url,
+                ) from exc
 
         duration = time.perf_counter() - start_time
 
